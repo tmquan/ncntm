@@ -181,6 +181,21 @@ def build_datamodule(cfg: DictConfig) -> pl.LightningDataModule:
         num_samples=int(d.get("num_samples", 8000)),
         val_num_samples=int(d.get("val_num_samples", 16)),
         val_batch_size=int(d.get("val_batch_size", 1)),
+        # sft crop gates, boundary erosion and large-object oversampling.  These
+        # were once missing here, so the YAML values never reached the
+        # datamodule (it fell back to its 0 / off defaults).
+        min_foreground=float(d.get("min_foreground", 0.0)),
+        sft_min_foreground=float(d.get("sft_min_foreground", 0.0)),
+        sft_min_instances=int(d.get("sft_min_instances", 0)),
+        sft_max_inst_frac=float(d.get("sft_max_inst_frac", 0.0)),
+        sft_large_object_prob=float(d.get("sft_large_object_prob", 0.0)),
+        sft_large_object_min_frac=float(d.get("sft_large_object_min_frac", 0.5)),
+        find_boundaries=float(d.get("find_boundaries", 0.0)),
+        boundary_target=str(d.get("boundary_target", "semantic")),
+        subset_weights=(
+            OmegaConf.to_container(d.get("subset_weights"), resolve=True)
+            if d.get("subset_weights") is not None else None
+        ),
         ssl_min_foreground=float(d.get("ssl_min_foreground", 0.0)),
         ssl_min_std=float(d.get("ssl_min_std", 0.0)),
         ssl_min_autocorr=float(d.get("ssl_min_autocorr", 0.0)),
