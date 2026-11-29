@@ -113,8 +113,8 @@ data:
   # sft_max_inst_frac off: it would reject exactly these crops.
   sft_large_object_prob: 0.25
   sft_large_object_min_frac: 0.5
-  # Erodes the sem target on filled volumes (CREMI, MICrONS).  Gapped
-  # volumes (SNEMI, Kasthuri) already have membrane gaps and skip it.
+  # Erodes the sem target on filled volumes (SNEMI AC4, CREMI, MICrONS).
+  # Gapped volumes (the Kasthuri cylinder) already have zero gaps and skip it.
   find_boundaries: 1.0
   balance: dataset
   within_dataset: tissue
