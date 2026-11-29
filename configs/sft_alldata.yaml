@@ -6,14 +6,17 @@
 # branch):
 #
 #   sft  SNEMI3D AC4 (filled, 30x6x6), the Kasthuri cylinder (gapped), CREMI
-#        A and B (filled, 40x4x4) and 10 MICrONS crops (filled, 40x8x8).
+#        A and B (filled, 40x4x4) and 7 MICrONS crops (filled, 40x8x8).
 #        find_boundaries erodes the sem target on filled volumes only.
+#        Four MICrONS crops are out: x90000, x125000, x140000 (train) and
+#        x105000 (val). Their labels are not surely filled (17-21 % of
+#        windows have dark raw at label 0). Their files are not renamed.
 #   ssl  the two raw Kasthuri volumes, plus the CREMI A+ and B+ padded
 #        images (no public labels).
 #
 # Held out: SNEMI3D AC3 (labeled, both contrasts); CREMI C (labeled) with
-# C+ padded as its image-only test; two MICrONS crops (x105000, x70000)
-# as the labeled MICrONS test.
+# C+ padded as its image-only test; one MICrONS crop (x70000) as the
+# labeled MICrONS test.
 #
 # CAUTION: AC3 is NOT a spatial hold-out from the Kasthuri cylinder.  About
 # 95 % of AC3 lies inside the cylinder volume (image Pearson 0.996, label
@@ -150,7 +153,7 @@ data:
       volumes:
       # SNEMI3D AC4 (labeled train).  EM is the uncorrected-contrast image.
       - vol: AC4_em_inputs
-        seg: AC4_labels
+        seg: AC4_labels_filled
         root: ${snemi3d_root}
         dataset: SNEMI3D
         native_resolution: [30, 6, 6]
@@ -158,7 +161,7 @@ data:
         label_convention: filled
       # Kasthuri cylinder (cc image + neurons segmentation).
       - vol: neurons_cc_5000x2900x300_x3000_y7200_z950_volume
-        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation
+        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation_gapped
         root: ${snemi3d_root}
         dataset: kasthuri_cylinder
         native_resolution: [30, 6, 6]
@@ -169,14 +172,14 @@ data:
       # is filled and FindBoundariesd supplies the membrane gaps.  C is the
       # labeled test (val_volumes).
       - vol: cremi3d_sample_A_volume
-        seg: cremi3d_sample_A_segmentation
+        seg: cremi3d_sample_A_segmentation_filled
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
         imaging: ssTEM
         label_convention: filled
       - vol: cremi3d_sample_B_volume
-        seg: cremi3d_sample_B_segmentation
+        seg: cremi3d_sample_B_segmentation_filled
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
@@ -184,72 +187,52 @@ data:
         label_convention: filled
 
       # MICrONS minnie65 (ssTEM, 40x8x8 nm), v1300 auto-seg, filled.
-      # x105000 and x70000 are the labeled test (val_volumes).
+      # x70000 is the labeled test (val_volumes). x90000, x125000 and
+      # x140000 are omitted: not surely filled.
       - vol: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_volume
-        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_volume
-        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_volume
-        seg: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_volume
-        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_volume
-        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_volume
-        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_volume
-        seg: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
@@ -294,7 +277,7 @@ data:
   val_volumes:
   # SNEMI3D test: AC3 (contrast-corrected and uncorrected EM share AC3_labels).
   - vol: AC3_cc_inputs
-    seg: AC3_labels
+    seg: AC3_labels_filled
     root: ${snemi3d_root}
     dataset: AC3_cc
     task: sft
@@ -304,7 +287,7 @@ data:
   # Uncorrected-contrast copies of the same tissue: tracks robustness to the
   # per-slice brightness swings the cc training data does not have.
   - vol: AC3_em_inputs
-    seg: AC3_labels
+    seg: AC3_labels_filled
     root: ${snemi3d_root}
     dataset: AC3_em
     task: sft
@@ -312,17 +295,9 @@ data:
     imaging: ssSEM
     label_convention: filled
 
-  # MICrONS labeled test (2 of 12 crops).
-  - vol: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_volume
-    seg: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_v1300_segmentation
-    root: ${microns_root}
-    dataset: MICRONS
-    task: sft
-    native_resolution: [40, 8, 8]
-    imaging: ssTEM
-    label_convention: filled
+  # MICrONS labeled test. x105000 is omitted: not surely filled.
   - vol: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_volume
-    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation
+    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation_filled
     root: ${microns_root}
     dataset: MICRONS
     task: sft
@@ -331,7 +306,7 @@ data:
     label_convention: filled
   # CREMI C labeled test (sft instance metrics).
   - vol: cremi3d_sample_C_volume
-    seg: cremi3d_sample_C_segmentation
+    seg: cremi3d_sample_C_segmentation_filled
     root: ${cremi3d_root}
     dataset: CREMI3D_C
     task: sft
