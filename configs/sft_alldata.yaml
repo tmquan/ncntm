@@ -113,7 +113,8 @@ data:
   sft_large_object_prob: 0.25
   sft_large_object_min_frac: 0.5
   # Erodes the sem target on filled volumes (SNEMI AC4, CREMI, MICrONS).
-  # Gapped volumes (the Kasthuri cylinder) already have zero gaps and skip it.
+  # Gapped volumes (the Kasthuri cylinder: dark raw is zero, like SNEMI
+  # train_labels) already have zero gaps and skip it.
   find_boundaries: 1.0
   balance: dataset
   within_dataset: tissue
