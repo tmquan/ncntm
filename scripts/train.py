@@ -1,16 +1,16 @@
 #!/usr/bin/env python
 """
-ncntm pretraining entry point.
+ncntm training entry point (pretrain, CPT and SFT configs).
 
 Loads a Hydra config, builds the joint datamodule + VoxelDiT2-3D Lightning
 module + trainer, then calls ``trainer.fit(...)``.
 
 Examples
 --------
-    python scripts/train.py --config-name pretrain_snemi3d
-    python scripts/train.py --config-name pretrain_snemi3d training.devices=1 training.fast_dev_run=true
-    python scripts/train.py --config-name pretrain_snemi3d training.resume_from_checkpoint=<run_dir>/checkpoints/last.ckpt
-    python scripts/train.py --config-name pretrain_snemi3d +ckpt_path=<run_dir>/checkpoints/last.ckpt
+    python scripts/train.py --config-name cpt_snemi3d
+    python scripts/train.py --config-name cpt_snemi3d training.devices=1 training.fast_dev_run=true
+    python scripts/train.py --config-name cpt_snemi3d training.resume_from_checkpoint=<run_dir>/checkpoints/last.ckpt
+    python scripts/train.py --config-name cpt_snemi3d +ckpt_path=<run_dir>/checkpoints/last.ckpt
 """
 
 from __future__ import annotations
@@ -443,7 +443,7 @@ def _write_run_provenance(run_dir: Path) -> None:
     (run_dir / "git_diff.patch").write_text(_git("diff", "HEAD"))
 
 
-@hydra.main(version_base=None, config_path="../configs", config_name="pretrain_snemi3d")
+@hydra.main(version_base=None, config_path="../configs", config_name="sft_alldata")
 def main(cfg: DictConfig) -> None:
     _install_runtime_patches()
 
