@@ -100,7 +100,7 @@ data:
       # SNEMI3D train (= AC4 with wider background borders); EM is the
       # uncorrected-contrast image, as in the challenge files.
       - vol: train_em_inputs
-        seg: train_labels_gapped
+        seg: train_labels
         root: ${snemi3d_root}
         dataset: SNEMI3D
         native_resolution: [30, 6, 6]
@@ -108,7 +108,7 @@ data:
         label_convention: gapped
       # Kasthuri cylinder (cc image + neurons segmentation).
       - vol: neurons_cc_5000x2900x300_x3000_y7200_z950_volume
-        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation_gapped
+        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation
         root: ${snemi3d_root}
         dataset: kasthuri_cylinder
         native_resolution: [30, 6, 6]
@@ -140,13 +140,13 @@ data:
   val_volumes:
   # AC3 (SFT test): contrast-corrected and uncorrected EM share AC3_labels.
   - vol: AC3_cc_inputs
-    seg: AC3_labels_filled
+    seg: AC3_labels
     root: ${snemi3d_root}
     dataset: AC3_cc
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: filled
+    label_convention: gapped
   - vol: AC4_cc_inputs
     root: ${snemi3d_root}
     dataset: AC4_cc
@@ -156,13 +156,13 @@ data:
   # Uncorrected-contrast copies of the same tissue: tracks robustness to the
   # per-slice brightness swings the cc training data does not have.
   - vol: AC3_em_inputs
-    seg: AC3_labels_filled
+    seg: AC3_labels
     root: ${snemi3d_root}
     dataset: AC3_em
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: filled
+    label_convention: gapped
   - vol: AC4_em_inputs
     root: ${snemi3d_root}
     dataset: AC4_em

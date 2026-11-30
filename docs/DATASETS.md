@@ -23,13 +23,13 @@ the files.
 
 | Name | Image | Labels |
 |---|---|---|
-| AC3_em | `AC3_em_inputs.h5` | `AC3_labels_filled.h5` |
-| AC4_em | `AC4_em_inputs.h5` | `AC4_labels_filled.h5` |
-| AC3_cc | `AC3_cc_inputs.h5` | `AC3_labels_filled.h5` |
-| AC4_cc | `AC4_cc_inputs.h5` | `AC4_labels_filled.h5` |
-| SNEMI3D train | `train_em_inputs.h5` | `train_labels_gapped.h5` |
+| AC3_em | `AC3_em_inputs.h5` | `AC3_labels.h5` |
+| AC4_em | `AC4_em_inputs.h5` | `AC4_labels.h5` |
+| AC3_cc | `AC3_cc_inputs.h5` | `AC3_labels.h5` |
+| AC4_cc | `AC4_cc_inputs.h5` | `AC4_labels.h5` |
+| SNEMI3D train | `train_em_inputs.h5` | `train_labels.h5` |
 | SNEMI3D test | `test_em_inputs.h5` | none |
-| Kasthuri cylinder (cc) | `neurons_cc_5000x2900x300_x3000_y7200_z950_volume.h5` | `neurons_5000x2900x300_x3000_y7200_z950_segmentation_gapped.h5` |
+| Kasthuri cylinder (cc) | `neurons_cc_5000x2900x300_x3000_y7200_z950_volume.h5` | `neurons_5000x2900x300_x3000_y7200_z950_segmentation.h5` |
 | Kasthuri cropping (cc) | `neurons_cc_5904x4816x1848_x2512_y4432_z0_volume.h5` | none |
 
 `images` and `cc` are the same sections with the same x/y, but `cc` z = `images` z + 2 (the paper's
@@ -45,7 +45,7 @@ AC3/AC4 bounding boxes use the `cc` numbering). Within that mapping the residual
   `Kasthuri/ac4/neuron` up to a one-to-one relabel.
 - **SNEMI3D train / test**: the original challenge files. `test_em_inputs.h5` is identical to
   `AC3_em_inputs.h5`. `train_em_inputs.h5` equals `AC4_em_inputs.h5` except slice 33 (a near-copy of
-  slice 34), and `train_labels_gapped.h5` is `AC4_labels_filled.h5` with wider background borders (15 % vs 10 %). The `_filled` / `_gapped` suffix is the label convention: dark raw belongs to an instance, or is zero.
+  slice 34), and `train_labels.h5` is `AC4_labels.h5` with wider background borders (15 % vs 10 %).
 - **Kasthuri cylinder**: offset (x, y, z) = (3000, 7200, 950) in `kasthuri2015/em/cc`. Labels are a
   crop of `kasthuri2015/em/3cylneuron_v1`; labels cover ~42 % of voxels (8-64 % per slice) and every
   slice has some. The image matches `cc` at that offset with NCC 0.995 (mean |diff| 2.6 grey levels), not byte-for-byte;

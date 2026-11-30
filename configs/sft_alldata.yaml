@@ -2,67 +2,28 @@
 # sft_alldata.yaml  --  VoxelDiT2-3D (H/16, ~1B) joint reconstruction +
 # instance-segmentation fine-tuning on SNEMI3D, CREMI and MICrONS
 # =====================================================================
-# Data (``balance: dataset`` gives each dataset name an equal share of its
-# branch):
+# sft_snemi3d.yaml plus CREMI3D and MICrONS.  The optimiser, the schedule
+# and the SNEMI volumes are unchanged.  ``balance: dataset`` gives each
+# dataset name an equal share of its branch.
 #
-#   sft  SNEMI3D AC4 (filled, 30x6x6), the Kasthuri cylinder (gapped), CREMI
-#        A and B (filled, 40x4x4) and 7 MICrONS crops (filled, 40x8x8).
+#   sft  SNEMI3D AC4 and the Kasthuri cylinder (gapped, 30x6x6), CREMI
+#        A and B (filled, 40x4x4) and 10 MICrONS crops (filled, 40x8x8).
 #        find_boundaries erodes the sem target on filled volumes only.
-#        Four MICrONS crops are out: x90000, x125000, x140000 (train) and
-#        x105000 (val). Their labels are not surely filled (17-21 % of
-#        windows have dark raw at label 0). Their files are not renamed.
 #   ssl  the two raw Kasthuri volumes, plus the CREMI A+ and B+ padded
 #        images (no public labels).
 #
 # Held out: SNEMI3D AC3 (labeled, both contrasts); CREMI C (labeled) with
-# C+ padded as its image-only test; one MICrONS crop (x70000) as the
-# labeled MICrONS test.
+# C+ padded as its image-only test; two MICrONS crops (x105000, x70000)
+# as the labeled MICrONS test.
 #
-# CAUTION: AC3 is NOT a spatial hold-out from the Kasthuri cylinder.  About
-# 95 % of AC3 lies inside the cylinder volume (image Pearson 0.996, label
-# purity 0.96 in the overlap), and ~52 % of it inside the ssl cropping.  AC3
-# metrics are therefore optimistic; AC4 (0 % overlap) is the clean check.
+# Start from the pretrain weights (weights-only warm start; the head is
+# unchanged, so every key loads):
 #
-# Training recipe: the SFT run that converged (commit 2f0388a), plus
-# large-object oversampling and the label-convention / MICrONS-crop fixes.
+#   python scripts/train.py --config-name sft_snemi3d \
+#     ckpt_path=<cpt run>/checkpoints/last.ckpt
 #
-#   * No warm start: the ssl and sft branches train together in this one run,
-#     from the inflated 2-D PixelDiT2 weights (ckpt_path: null).  The
-#     converged run was warm-started from a separate ssl-only CPT run; this
-#     joint run replaces that two-stage recipe.  sft-r0 (same data, but
-#     weight_dif 0.01, 30 offsets, dropout 0.2, shorter schedule) showed a
-#     patch-period checkerboard in the affinities and converged worse; in a
-#     small CPU test a non-zero weight_dif tripled that pattern.
-#   * DiT backbone LR 2e-4, task head and grounding projector 2e-4.
-#   * 1 warm-up epoch, 100 hold epochs, then a cosine decay to 2e-5 over a
-#     501-epoch schedule (same as cpt_snemi3d.yaml).
-#   * Head dropout 0.5.
-#   * weight_dif 0.1 (see the loss block).  The converged run never applied
-#     the flow loss to these 30x6x6 / 40x4x4 / 40x8x8 nm crops (effective 0).
-#   * Affinity: 18 offsets (n_pull 3, axial pushes at 2, 3, 4, 5, 8 native
-#     label voxels); the head has 18 + sem + raw = 20 channels.
-#   * No sft crop gate and no boundary erosion (sft_min_foreground,
-#     sft_min_instances, find_boundaries = 0), as in the converged run.
-#
-# Do NOT set ``model.freeze_dit_backbone`` to an integer here.  The DiT is
-# frozen when DDP wraps the model, so its parameters are left out of the
-# gradient all-reduce, and after the thaw each rank trains its own DiT
-# (checked on a 2-rank gloo DDP toy model: weights differ across ranks).
-#
-# Watch the DiT in TensorBoard: train/automatic/dit/{clip_rate,grad_norm,
-# update_ratio}.  A well-trained DiT shows clip_rate falling well below ~0.5
-# once warm-up ends, a steady grad_norm near or under the clip, and a
-# non-zero update_ratio throughout (the DiT is actually moving).
-#
-# Start (fresh, from the inflated 2-D PixelDiT2 weights; ssl + sft together;
-# the run needs all 8 GPUs):
-#
-#   python scripts/train.py --config-name sft_alldata \
-#     experiment_name=sft-r1 optimizer.master_dtype=fp32
-#
-# To warm start from a weights file instead, pass ``ckpt_path=<file>``.  A
-# checkpoint with a different head width (e.g. the 32-channel layout) loads
-# with the final head conv skipped (``ckpt_path_skip_prefixes`` below).
+# With ``ckpt_path: null`` the run starts from the inflated 2-D
+# PixelDiT2 weights (``model.pretrained``) instead.
 #
 # Volumes resolve under $NCNTM_DATA_DIR (default: <cwd>/data); missing
 # volumes are skipped with a warning, so run from the repo root.
@@ -74,9 +35,8 @@ experiment_name: ncntm-voxeldit2-h16-sft-alldata
 project_name: ncntm
 seed: 42
 ckpt_path: null
-# Skips the final head conv so a checkpoint with another affinity width
-# (e.g. 32 channels) loads into this 20-channel head; every other key loads.
-# Only used when ``ckpt_path`` is set; set to null for a 20-channel checkpoint.
+# Drops the final head conv (32 -> 20 affinity+sem+raw channels) from a
+# 30-offset checkpoint; every other key still loads.
 ckpt_path_skip_prefixes: ["model.head.block.4."]
 ckpt_path_only_prefixes: null
 
@@ -101,27 +61,13 @@ data:
   ssl_min_foreground: 0.7
   ssl_min_std: 0.05
   ssl_min_autocorr: 0.5
-  # sft crop gates, OFF to match the SFT run that converged (commit 2f0388a).
-  # That run had 0.8 / 5 / 1.0 written here, but scripts/train.py did not
-  # forward them, so the datamodule trained with no crop gate and no boundary
-  # erosion.  train.py forwards them now, so they are set to 0 explicitly.
-  # Turn them on one at a time as separate experiments:
-  #   sft_min_foreground: 0.8  label foreground AND image non-zero >= 0.8
-  #   sft_min_instances: 5     enough instances for push (separate) pairs
-  sft_min_foreground: 0.0
-  sft_min_instances: 0
-  # Large-object oversampling (train only; validation stays unbiased).  With
-  # probability sft_large_object_prob a training crop is drawn so its largest
-  # instance covers >= sft_large_object_min_frac of the labelled foreground.
-  # Uniform crops reach that for ~10 % of draws (AC3 ~0 % at 0.8).  Keep
-  # sft_max_inst_frac off: it would reject exactly these crops.
-  sft_large_object_prob: 0.25
-  sft_large_object_min_frac: 0.5
-  # Per-sample probability of eroding the sem target on filled volumes
-  # (SNEMI AC4, CREMI, MICrONS); gapped volumes (the Kasthuri cylinder: dark
-  # raw is zero, like SNEMI train_labels) skip it.  0 = off, as in the SFT run
-  # that converged (see the gates above); 1.0 enables it.
-  find_boundaries: 0.0
+  # sft crop gate: label foreground AND image non-zero >= 0.8, and enough
+  # distinct instances that the affinity loss sees push (separate) pairs.
+  sft_min_foreground: 0.8
+  sft_min_instances: 5
+  # Erodes the sem target on filled volumes (CREMI, MICrONS).  Gapped
+  # volumes (SNEMI, Kasthuri) already have membrane gaps and skip it.
+  find_boundaries: 1.0
   balance: dataset
   within_dataset: tissue
 
@@ -156,15 +102,15 @@ data:
       volumes:
       # SNEMI3D AC4 (labeled train).  EM is the uncorrected-contrast image.
       - vol: AC4_em_inputs
-        seg: AC4_labels_filled
+        seg: AC4_labels
         root: ${snemi3d_root}
         dataset: SNEMI3D
         native_resolution: [30, 6, 6]
         imaging: ssSEM
-        label_convention: filled
+        label_convention: gapped
       # Kasthuri cylinder (cc image + neurons segmentation).
       - vol: neurons_cc_5000x2900x300_x3000_y7200_z950_volume
-        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation_gapped
+        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation
         root: ${snemi3d_root}
         dataset: kasthuri_cylinder
         native_resolution: [30, 6, 6]
@@ -175,14 +121,14 @@ data:
       # is filled and FindBoundariesd supplies the membrane gaps.  C is the
       # labeled test (val_volumes).
       - vol: cremi3d_sample_A_volume
-        seg: cremi3d_sample_A_segmentation_filled
+        seg: cremi3d_sample_A_segmentation
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
         imaging: ssTEM
         label_convention: filled
       - vol: cremi3d_sample_B_volume
-        seg: cremi3d_sample_B_segmentation_filled
+        seg: cremi3d_sample_B_segmentation
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
@@ -190,52 +136,72 @@ data:
         label_convention: filled
 
       # MICrONS minnie65 (ssTEM, 40x8x8 nm), v1300 auto-seg, filled.
-      # x70000 is the labeled test (val_volumes). x90000, x125000 and
-      # x140000 are omitted: not surely filled.
+      # x105000 and x70000 are the labeled test (val_volumes).
       - vol: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_volume
-        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_volume
-        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation
+        root: ${microns_root}
+        dataset: MICRONS
+        native_resolution: [40, 8, 8]
+        imaging: ssTEM
+        label_convention: filled
+      - vol: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_volume
+        seg: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_volume
-        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_volume
-        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation
+        root: ${microns_root}
+        dataset: MICRONS
+        native_resolution: [40, 8, 8]
+        imaging: ssTEM
+        label_convention: filled
+      - vol: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_volume
+        seg: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_volume
-        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation_filled
+        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation
+        root: ${microns_root}
+        dataset: MICRONS
+        native_resolution: [40, 8, 8]
+        imaging: ssTEM
+        label_convention: filled
+      - vol: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_volume
+        seg: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_v1300_segmentation
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
@@ -280,27 +246,35 @@ data:
   val_volumes:
   # SNEMI3D test: AC3 (contrast-corrected and uncorrected EM share AC3_labels).
   - vol: AC3_cc_inputs
-    seg: AC3_labels_filled
+    seg: AC3_labels
     root: ${snemi3d_root}
     dataset: AC3_cc
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: filled
+    label_convention: gapped
   # Uncorrected-contrast copies of the same tissue: tracks robustness to the
   # per-slice brightness swings the cc training data does not have.
   - vol: AC3_em_inputs
-    seg: AC3_labels_filled
+    seg: AC3_labels
     root: ${snemi3d_root}
     dataset: AC3_em
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: filled
+    label_convention: gapped
 
-  # MICrONS labeled test. x105000 is omitted: not surely filled.
+  # MICrONS labeled test (2 of 12 crops).
+  - vol: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_volume
+    seg: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_v1300_segmentation
+    root: ${microns_root}
+    dataset: MICRONS
+    task: sft
+    native_resolution: [40, 8, 8]
+    imaging: ssTEM
+    label_convention: filled
   - vol: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_volume
-    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation_filled
+    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation
     root: ${microns_root}
     dataset: MICRONS
     task: sft
@@ -309,7 +283,7 @@ data:
     label_convention: filled
   # CREMI C labeled test (sft instance metrics).
   - vol: cremi3d_sample_C_volume
-    seg: cremi3d_sample_C_segmentation_filled
+    seg: cremi3d_sample_C_segmentation
     root: ${cremi3d_root}
     dataset: CREMI3D_C
     task: sft
@@ -339,17 +313,13 @@ model:
   text_encoder: google-t5/t5-small
   text_cache_dir: ${oc.env:HOME}/.cache/ncntm/t5
   pixel_channels: 16           # unpatchified DiT features fed to the head
-  # Channel dropout before the task head's last 1x1 conv
-  # (the DiT has its own, ``dit_dropout``, left at 0).
   dropout: 0.5
   # Inflate the released 2-D nvidia/PixelDiT2-ImageNet H/16 (256 px) weights
   # to 3-D; false trains the same geometry from random init.
   pretrained: true
   dtype: bf16                  # paired with training.precision bf16-true
   # Only the DINOv3 grounding encoder is frozen; the DiT, its grounding
-  # projector and the task head train from step 0.  Keep this ``false``: an
-  # integer warm-up leaves the DiT out of the DDP gradient all-reduce (see the
-  # header).  The LR warm-up below protects the pretrained DiT instead.
+  # projector and the task head train.
   freeze_dit_backbone: false
   # Tri-planar grounding: DINOv3 ViT-S/16 on every 4th section along z, y
   # and x, averaged onto the 16^3 token grid.
@@ -361,17 +331,13 @@ model:
   feature_timestep: 1.0
 
 optimizer:
-  # ``lr`` is the task head and the grounding projector; the DiT backbone
-  # has its own LR below.
   lr: 2.0e-4
   weight_decay: 0.0001
   betas: [0.9, 0.99]
   master_dtype: fp32
-  # Epoch 0 is the warm-up (1 % of each group's LR).  Epochs 1-101 run at the
-  # full LR (100 hold epochs plus the first cosine epoch, which is still at
-  # full LR).  Epochs 102-500 decay along the cosine and end just above
-  # ``eta_min`` (one absolute value for every group).  Same schedule and DiT
-  # LR as cpt_snemi3d.yaml and as the SFT run that converged (commit 2f0388a).
+  # Epoch 0 is the warm-up (1 % of ``lr``).  Epochs 1-101 run at ``lr``:
+  # 100 hold epochs plus the first cosine epoch, which is still at ``lr``.
+  # Epochs 102-500 decay along the cosine and end just above ``eta_min``.
   scheduler:
     type: cosine_warmup
     T_max: 501
@@ -383,23 +349,15 @@ optimizer:
 # Joint3DReconSegLoss.  Same weights as cpt_snemi3d.yaml except the affinity:
 # weight_seg is 1, so the 18-offset affinity and the foreground head run on
 # sft batches, and weight_sft is 5 to match weight_ssl (0 would zero that
-# branch, affinity included).
-#
-# weight_dif: the SFT run that converged (commit 2f0388a) had weight_dif 1.0
-# written, but the flow term was only applied to samples whose native grid is
-# the 4 nm cube, and every crop here (sft and ssl) is 30x6x6, 40x4x4 or
-# 40x8x8 nm native, so no flow loss ever reached the DiT: effective weight 0.
-# Since then the term pools the velocity onto the native grid and runs on
-# every sample.  Measured: at 1.0 it clips every step and scales the head
-# gradient down 25-500x (30-step smoke runs); in a small joint CPU test
-# (400 steps, 1 seed) 0.01 and 1.0 both gave ~3x the period-16 checkerboard
-# of 0, at equal BCE.  0.1 is untested.  0 reproduces the converged behaviour
-# (``loss/field`` and the pred/Euler panel are then absent).
+# branch, affinity included).  weight_dif is the rectified-flow weight that
+# trains the DiT for the pred/Euler path, so it stays on.  The flow term is
+# only applied to samples whose native grid is the 4 nm cube, so on 30x6x6 nm
+# data it is skipped until such data is added.
 loss:
   type: joint3d
   recon_loss: l1
   weight_rec: 1.0
-  weight_dif: 0.1
+  weight_dif: 1.0
   diffusion_steps: 35
   weight_seg: 1.0
   weight_ssl: 5.0
@@ -410,13 +368,12 @@ loss:
     enabled: true
     fine_nm: 4
     scales_nm: [32, 16, 8, 4]
-  # Pull/push layout of the SFT run that converged (18 offsets): the first
-  # n_pull = 3 are the attractive "pull" (merge) edges, the three nearest
-  # neighbours; the rest are "push" (separate) edges, the axial strides
-  # 2, 3, 4, 5, 8 on z, y and x.  Distances are native label voxels (the head
-  # is pooled to the label grid before the loss).  The nanocosmos-16B layout
-  # (n_pull 5, 30 offsets with in-plane diagonals) was tried in sft-r0 and is
-  # not used here; re-add it as its own experiment.
+  # Isotropic affinity (Mutex Watershed): the same strides 1, 2, 3, 4, 5 and 8
+  # along z, y and x, so the offset set is unchanged under the z/y/x
+  # permutation.  The first n_pull offsets are the nearest-neighbour "pull"
+  # (merge) edges, one per axis; the other 15 are "push" (separate) edges.
+  # The head is pooled to the label grid before the loss, so strides are
+  # counted in native label voxels.
   seg:
     ignore_index: -100
     background: -1
@@ -463,10 +420,6 @@ loss:
       dice_two_sided: true
 
 training:
-  # Large-object recall (val metric ins/metric/large_recall): a GT object
-  # counts as large when it covers >= this share of the crop's labelled
-  # foreground.  Match data.sft_large_object_min_frac.
-  large_object_min_frac: 0.5
   # Runs on the labeled val batches: Mutex Watershed on the predicted
   # affinities, scored against the AC3 instances (ARI, AMI, VOI, TED).
   mutex_watershed:
@@ -479,8 +432,7 @@ training:
     sem_gate_threshold: 0.5
     grow_boundaries: false
     grow_max_distance: 0.0
-  # 501 epochs, equal to optimizer.scheduler.T_max.  Keep the two in step.
-  max_epochs: 301
+  max_epochs: 501
   accelerator: auto
   devices: auto
   strategy: ddp

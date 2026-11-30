@@ -1,5 +1,5 @@
 # =====================================================================
-# cpt_snemi3d.yaml  --  VoxelDiT2-3D (H/16, ~1B) self-supervised
+# pretrain_snemi3d.yaml  --  VoxelDiT2-3D (H/16, ~1B) self-supervised
 # pretraining on SNEMI3D / Kasthuri 2015 raw EM only (no segmentation)
 # =====================================================================
 # Every batch is task ``ssl``: reconstruct clean 4 nm EM from a degraded
