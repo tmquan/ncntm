@@ -23,21 +23,26 @@
 # purity 0.96 in the overlap), and ~52 % of it inside the ssl cropping.  AC3
 # metrics are therefore optimistic; AC4 (0 % overlap) is the clean check.
 #
-# Training recipe:
+# Training recipe: the SFT run that converged (commit 2f0388a), plus
+# large-object oversampling and the label-convention / MICrONS-crop fixes.
 #
-#   * DiT backbone LR 1e-4, task head and grounding projector 2e-4.  At 2e-4
-#     the DiT's pre-clip grad norm exceeded gradient_clip_val on ~50 % of
-#     steps (dit/clip_rate), with spikes near 10x the clip.
-#   * 5 warm-up epochs, so the randomly initialised head does not push large
-#     updates into the pretrained DiT early on.
-#   * 20 hold epochs, then a cosine decay to 5e-6 over a 201-epoch schedule.
-#   * Head dropout 0.2.
-#   * weight_dif 0.01: the rectified-flow term runs on every sample (the
-#     velocity is pooled onto the native grid, see the loss block), so the DiT
-#     also trains on flow and ``loss/field`` / the pred/Euler panel exist.
-#   * Affinity: nanocosmos-16B layout (n_pull 5, 30 offsets) with distances
-#     1, 2, 3, 4, 5, 8 native label voxels; the head has 30 + sem + raw = 32
-#     channels.
+#   * No warm start: the ssl and sft branches train together in this one run,
+#     from the inflated 2-D PixelDiT2 weights (ckpt_path: null).  The
+#     converged run was warm-started from a separate ssl-only CPT run; this
+#     joint run replaces that two-stage recipe.  sft-r0 (same data, but
+#     weight_dif 0.01, 30 offsets, dropout 0.2, shorter schedule) showed a
+#     patch-period checkerboard in the affinities and converged worse; in a
+#     small CPU test a non-zero weight_dif tripled that pattern.
+#   * DiT backbone LR 2e-4, task head and grounding projector 2e-4.
+#   * 1 warm-up epoch, 100 hold epochs, then a cosine decay to 2e-5 over a
+#     501-epoch schedule (same as cpt_snemi3d.yaml).
+#   * Head dropout 0.5.
+#   * weight_dif 0.1 (see the loss block).  The converged run never applied
+#     the flow loss to these 30x6x6 / 40x4x4 / 40x8x8 nm crops (effective 0).
+#   * Affinity: 18 offsets (n_pull 3, axial pushes at 2, 3, 4, 5, 8 native
+#     label voxels); the head has 18 + sem + raw = 20 channels.
+#   * No sft crop gate and no boundary erosion (sft_min_foreground,
+#     sft_min_instances, find_boundaries = 0), as in the converged run.
 #
 # Do NOT set ``model.freeze_dit_backbone`` to an integer here.  The DiT is
 # frozen when DDP wraps the model, so its parameters are left out of the
@@ -49,23 +54,15 @@
 # once warm-up ends, a steady grad_norm near or under the clip, and a
 # non-zero update_ratio throughout (the DiT is actually moving).
 #
-# Start (fresh, from the inflated 2-D PixelDiT2 weights; the run needs all
-# 8 GPUs):
+# Start (fresh, from the inflated 2-D PixelDiT2 weights; ssl + sft together;
+# the run needs all 8 GPUs):
 #
 #   python scripts/train.py --config-name sft_alldata \
-#     experiment_name=sft-r0 optimizer.master_dtype=fp32
+#     experiment_name=sft-r1 optimizer.master_dtype=fp32
 #
-# Warm start from a checkpoint (weights only, ~2 GB).  A checkpoint with a
-# different affinity layout (e.g. the old 18-offset, 20-channel head) needs
-# the final head conv skipped, which is the default below; a 32-channel
-# checkpoint can load the head too with ``ckpt_path_skip_prefixes=null``:
-#
-#   python scripts/train.py --config-name sft_alldata experiment_name=sft-r0 \
-#     optimizer.master_dtype=fp32 \
-#     ckpt_path=<run dir>/checkpoints/weights-epoch099.pt
-#
-# With ``ckpt_path: null`` the run starts from the inflated 2-D
-# PixelDiT2 weights (``model.pretrained``) instead.
+# To warm start from a weights file instead, pass ``ckpt_path=<file>``.  A
+# checkpoint with a different head width (e.g. the 32-channel layout) loads
+# with the final head conv skipped (``ckpt_path_skip_prefixes`` below).
 #
 # Volumes resolve under $NCNTM_DATA_DIR (default: <cwd>/data); missing
 # volumes are skipped with a warning, so run from the repo root.
@@ -78,8 +75,8 @@ project_name: ncntm
 seed: 42
 ckpt_path: null
 # Skips the final head conv so a checkpoint with another affinity width
-# (e.g. 20 channels) loads into this 32-channel head; every other key loads.
-# Set to null when the checkpoint already has 32 head channels.
+# (e.g. 32 channels) loads into this 20-channel head; every other key loads.
+# Only used when ``ckpt_path`` is set; set to null for a 20-channel checkpoint.
 ckpt_path_skip_prefixes: ["model.head.block.4."]
 ckpt_path_only_prefixes: null
 
@@ -104,10 +101,15 @@ data:
   ssl_min_foreground: 0.7
   ssl_min_std: 0.05
   ssl_min_autocorr: 0.5
-  # sft crop gate: label foreground AND image non-zero >= 0.8, and enough
-  # distinct instances that the affinity loss sees push (separate) pairs.
-  sft_min_foreground: 0.8
-  sft_min_instances: 5
+  # sft crop gates, OFF to match the SFT run that converged (commit 2f0388a).
+  # That run had 0.8 / 5 / 1.0 written here, but scripts/train.py did not
+  # forward them, so the datamodule trained with no crop gate and no boundary
+  # erosion.  train.py forwards them now, so they are set to 0 explicitly.
+  # Turn them on one at a time as separate experiments:
+  #   sft_min_foreground: 0.8  label foreground AND image non-zero >= 0.8
+  #   sft_min_instances: 5     enough instances for push (separate) pairs
+  sft_min_foreground: 0.0
+  sft_min_instances: 0
   # Large-object oversampling (train only; validation stays unbiased).  With
   # probability sft_large_object_prob a training crop is drawn so its largest
   # instance covers >= sft_large_object_min_frac of the labelled foreground.
@@ -115,10 +117,11 @@ data:
   # sft_max_inst_frac off: it would reject exactly these crops.
   sft_large_object_prob: 0.25
   sft_large_object_min_frac: 0.5
-  # Erodes the sem target on filled volumes (SNEMI AC4, CREMI, MICrONS).
-  # Gapped volumes (the Kasthuri cylinder: dark raw is zero, like SNEMI
-  # train_labels) already have zero gaps and skip it.
-  find_boundaries: 1.0
+  # Per-sample probability of eroding the sem target on filled volumes
+  # (SNEMI AC4, CREMI, MICrONS); gapped volumes (the Kasthuri cylinder: dark
+  # raw is zero, like SNEMI train_labels) skip it.  0 = off, as in the SFT run
+  # that converged (see the gates above); 1.0 enables it.
+  find_boundaries: 0.0
   balance: dataset
   within_dataset: tissue
 
@@ -325,7 +328,7 @@ model:
   type: joint3d_voxeldit       # JointVoxelDiT3DModule (VoxelDiT2-3D)
   variant: H/16                # hidden 1280, 32 blocks, 16^3 voxel patches
   in_channels: 1
-  head_channels: 32            # len(loss.seg.offsets)=30 + sem + raw
+  head_channels: 20            # len(loss.seg.offsets)=18 + sem + raw
   feature_size: 64
   # Text condition: the batch prompt ("{imaging} · {tail}", tail = filled /
   # gapped / ssl) goes through this frozen T5 encoder into a zero-initialised
@@ -338,7 +341,7 @@ model:
   pixel_channels: 16           # unpatchified DiT features fed to the head
   # Channel dropout before the task head's last 1x1 conv
   # (the DiT has its own, ``dit_dropout``, left at 0).
-  dropout: 0.2
+  dropout: 0.5
   # Inflate the released 2-D nvidia/PixelDiT2-ImageNet H/16 (256 px) weights
   # to 3-D; false trains the same geometry from random init.
   pretrained: true
@@ -364,48 +367,39 @@ optimizer:
   weight_decay: 0.0001
   betas: [0.9, 0.99]
   master_dtype: fp32
-  # Epochs 0-4 ramp linearly from 1 % of each group's LR to its full LR.
-  # Epochs 5-25 run at full LR (20 hold epochs plus the first cosine epoch,
-  # which is still at full LR).  Epochs 26-199 decay along the cosine to just
-  # above ``eta_min``.  ``eta_min`` is one absolute value for every group:
-  # 5e-6 is 40x below the head LR and 20x below the DiT LR.
+  # Epoch 0 is the warm-up (1 % of each group's LR).  Epochs 1-101 run at the
+  # full LR (100 hold epochs plus the first cosine epoch, which is still at
+  # full LR).  Epochs 102-500 decay along the cosine and end just above
+  # ``eta_min`` (one absolute value for every group).  Same schedule and DiT
+  # LR as cpt_snemi3d.yaml and as the SFT run that converged (commit 2f0388a).
   scheduler:
     type: cosine_warmup
-    T_max: 201
-    eta_min: 5.0e-6
-    warmup_epochs: 5
-    hold_epochs: 20
-  # 1e-4 (at 2e-4: clip_rate ~0.5, grad-norm spikes).  The DiT is
-  # pretrained, the head is new, so it takes the smaller step.  Do not go much
-  # below ~5e-5: the DiT would barely move off the ImageNet weights.
-  dit_backbone_lr: 1.0e-4
+    T_max: 501
+    eta_min: 2.0e-5
+    warmup_epochs: 1
+    hold_epochs: 100
+  dit_backbone_lr: 2.0e-4
 
 # Joint3DReconSegLoss.  Same weights as cpt_snemi3d.yaml except the affinity:
-# weight_seg is 1, so the 30-offset affinity and the foreground head run on
+# weight_seg is 1, so the 18-offset affinity and the foreground head run on
 # sft batches, and weight_sft is 5 to match weight_ssl (0 would zero that
-# branch, affinity included).  weight_dif is the rectified-flow weight: a
-# second DiT forward per step trains the velocity (``loss/field``) that the
-# pred/Euler panel integrates (diffusion_steps Euler steps, then the task
-# head).  Every crop in this config is 30x6x6, 40x4x4 or 40x8x8 nm native, so
-# the clean target is a nearest repeat (slabs).  The flow loss therefore pools
-# the predicted and target velocity onto each sample's native grid before the
-# MSE, as the recon L1 does (rectified_flow_loss / _combine_field).  Without
-# that pooling the term would be skipped for every sample here (no
-# ``loss/field`` scalar, blank pred/Euler panel).
-# Weight: 0.01, measured on 30-step smoke runs (8 GPUs).  The velocity loss
-# divides the x-prediction error by t (clamped at 0.05), so its DiT gradient
-# is large next to the affinity/sem/recon terms, and gradient_clip_val clips
-# the global norm.  Pre-clip DiT grad norm / clip rate over the first 30
-# steps: weight_dif 0 -> 0.2-0.6 / 0.0; 0.01 -> 0.4-5.7 / 0.2-0.8; 0.05 -> 1-25
-# / 0.8-1.0; 1.0 -> 23-545 / 1.0 (every step clipped, the head's gradient
-# scaled down 25-500x).  Watch train/automatic/dit/clip_rate and loss/field;
-# raise the weight only if clip_rate stays well below ~0.5 once warm-up ends.
-# Cost: one extra DiT forward+backward per step (about 2.1 s vs 1.6 s).
+# branch, affinity included).
+#
+# weight_dif: the SFT run that converged (commit 2f0388a) had weight_dif 1.0
+# written, but the flow term was only applied to samples whose native grid is
+# the 4 nm cube, and every crop here (sft and ssl) is 30x6x6, 40x4x4 or
+# 40x8x8 nm native, so no flow loss ever reached the DiT: effective weight 0.
+# Since then the term pools the velocity onto the native grid and runs on
+# every sample.  Measured: at 1.0 it clips every step and scales the head
+# gradient down 25-500x (30-step smoke runs); in a small joint CPU test
+# (400 steps, 1 seed) 0.01 and 1.0 both gave ~3x the period-16 checkerboard
+# of 0, at equal BCE.  0.1 is untested.  0 reproduces the converged behaviour
+# (``loss/field`` and the pred/Euler panel are then absent).
 loss:
   type: joint3d
   recon_loss: l1
   weight_rec: 1.0
-  weight_dif: 0.01
+  weight_dif: 0.1
   diffusion_steps: 35
   weight_seg: 1.0
   weight_ssl: 5.0
@@ -416,23 +410,21 @@ loss:
     enabled: true
     fine_nm: 4
     scales_nm: [32, 16, 8, 4]
-  # Pull/push layout as nanocosmos-16B.yaml (first n_pull = 5 are the
-  # attractive "pull" (merge) edges: the three nearest-neighbour axes plus two
-  # in-plane diagonals).  The rest are "push" (separate) edges: the axial
-  # strides 2, 3, 4, 5, 8 on z, y and x, and in-plane diagonals at 2, 3, 4, 5, 8.
-  # Distances are native label voxels, and no 16 or 32 offsets are used.
-  # The head is pooled to the label grid before the loss, so strides are
-  # counted in native label voxels.
+  # Pull/push layout of the SFT run that converged (18 offsets): the first
+  # n_pull = 3 are the attractive "pull" (merge) edges, the three nearest
+  # neighbours; the rest are "push" (separate) edges, the axial strides
+  # 2, 3, 4, 5, 8 on z, y and x.  Distances are native label voxels (the head
+  # is pooled to the label grid before the loss).  The nanocosmos-16B layout
+  # (n_pull 5, 30 offsets with in-plane diagonals) was tried in sft-r0 and is
+  # not used here; re-add it as its own experiment.
   seg:
     ignore_index: -100
     background: -1
-    n_pull: 5
+    n_pull: 3
     offsets:
     - [-1, 0, 0]
     - [0, -1, 0]
     - [0, 0, -1]
-    - [0, -1, -1]
-    - [0, 1, -1]
     - [-2, 0, 0]
     - [-3, 0, 0]
     - [-4, 0, 0]
@@ -448,16 +440,6 @@ loss:
     - [0, 0, -4]
     - [0, 0, -5]
     - [0, 0, -8]
-    - [0, -2, -2]
-    - [0, 2, -2]
-    - [0, -3, -3]
-    - [0, 3, -3]
-    - [0, -4, -4]
-    - [0, 4, -4]
-    - [0, -5, -5]
-    - [0, 5, -5]
-    - [0, -8, -8]
-    - [0, 8, -8]
     weight_aff:
       weight: 1.0
       lambda_bce: 1.0
@@ -497,8 +479,8 @@ training:
     sem_gate_threshold: 0.5
     grow_boundaries: false
     grow_max_distance: 0.0
-  # 201 epochs, equal to optimizer.scheduler.T_max.  Keep the two in step.
-  max_epochs: 201
+  # 501 epochs, equal to optimizer.scheduler.T_max.  Keep the two in step.
+  max_epochs: 301
   accelerator: auto
   devices: auto
   strategy: ddp
