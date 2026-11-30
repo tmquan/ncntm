@@ -347,17 +347,25 @@ optimizer:
   dit_backbone_lr: 2.0e-4
 
 # Joint3DReconSegLoss.  Same weights as cpt_snemi3d.yaml except the affinity:
-# weight_seg is 1, so the 18-offset affinity and the foreground head run on
+# weight_seg is 1, so the 30-offset affinity and the foreground head run on
 # sft batches, and weight_sft is 5 to match weight_ssl (0 would zero that
-# branch, affinity included).  weight_dif is the rectified-flow weight that
-# trains the DiT for the pred/Euler path, so it stays on.  The flow term is
-# only applied to samples whose native grid is the 4 nm cube, so on 30x6x6 nm
-# data it is skipped until such data is added.
+# branch, affinity included).
+#
+# weight_dif 0.1 is the rectified-flow weight that trains the DiT velocity for
+# the pred/Euler panel (diffusion_steps Euler steps, then the task head).  Every
+# crop in this config is 30x6x6, 40x4x4 or 40x8x8 nm native, so the clean target
+# is a nearest repeat (slabs).  The flow loss therefore pools the predicted and
+# target velocity onto each sample's native grid before the MSE, as the recon L1
+# does (rectified_flow_loss / _combine_field); without that pooling the term was
+# skipped for every sample here and pred/Euler integrated an untrained velocity
+# (no ``loss/field``, a noisy panel).  Cost: one extra DiT forward+backward per
+# step.  Watch train/automatic/loss/field, dit/clip_rate and the period-16 grid
+# energy of the Euler / recon / affinity panels.
 loss:
   type: joint3d
   recon_loss: l1
   weight_rec: 1.0
-  weight_dif: 1.0
+  weight_dif: 0.1
   diffusion_steps: 35
   weight_seg: 1.0
   weight_ssl: 5.0
