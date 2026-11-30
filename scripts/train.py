@@ -165,7 +165,7 @@ def build_datamodule(cfg: DictConfig) -> pl.LightningDataModule:
     from ncntm.datamodules import Joint3DDataModule
 
     d = cfg.data
-    return Joint3DDataModule(
+    kwargs = dict(
         data_root=d.get("data_root", "data"),
         patch_size=tuple(d.get("patch_size", (256, 256, 256))),
         pixel_size=tuple(d.get("pixel_size", (4.0, 4.0, 4.0))),
@@ -181,6 +181,16 @@ def build_datamodule(cfg: DictConfig) -> pl.LightningDataModule:
         num_samples=int(d.get("num_samples", 8000)),
         val_num_samples=int(d.get("val_num_samples", 16)),
         val_batch_size=int(d.get("val_batch_size", 1)),
+        min_foreground=float(d.get("min_foreground", 0.0)),
+        sft_min_foreground=float(d.get("sft_min_foreground", 0.0)),
+        sft_min_instances=int(d.get("sft_min_instances", 0)),
+        sft_max_inst_frac=float(d.get("sft_max_inst_frac", 0.0)),
+        find_boundaries=float(d.get("find_boundaries", 0.0)),
+        boundary_target=str(d.get("boundary_target", "semantic")),
+        subset_weights=(
+            OmegaConf.to_container(d.get("subset_weights"), resolve=True)
+            if d.get("subset_weights") is not None else None
+        ),
         ssl_min_foreground=float(d.get("ssl_min_foreground", 0.0)),
         ssl_min_std=float(d.get("ssl_min_std", 0.0)),
         ssl_min_autocorr=float(d.get("ssl_min_autocorr", 0.0)),
@@ -193,6 +203,16 @@ def build_datamodule(cfg: DictConfig) -> pl.LightningDataModule:
         ),
         seed=int(cfg.get("seed", 0)),
     )
+    # Every ``data:`` key must reach the datamodule: an unknown key is a typo
+    # or a parameter this function does not forward yet, and silently
+    # dropping it trains with the datamodule default instead.
+    unknown = sorted(set(d.keys()) - set(kwargs))
+    if unknown:
+        raise ValueError(
+            f"data config keys not forwarded to Joint3DDataModule: {unknown}. "
+            "Add them to build_datamodule (scripts/train.py) or remove them."
+        )
+    return Joint3DDataModule(**kwargs)
 
 
 def build_module(cfg: DictConfig) -> pl.LightningModule:

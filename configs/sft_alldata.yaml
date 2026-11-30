@@ -302,7 +302,7 @@ model:
   type: joint3d_voxeldit       # JointVoxelDiT3DModule (VoxelDiT2-3D)
   variant: H/16                # hidden 1280, 32 blocks, 16^3 voxel patches
   in_channels: 1
-  head_channels: 20            # len(loss.seg.offsets)=18 + sem + raw
+  head_channels: 32            # len(loss.seg.offsets)=30 + sem + raw
   feature_size: 64
   # Text condition: the batch prompt ("{imaging} · {tail}", tail = filled /
   # gapped / ssl) goes through this frozen T5 encoder into a zero-initialised
@@ -377,11 +377,13 @@ loss:
   seg:
     ignore_index: -100
     background: -1
-    n_pull: 3
+    n_pull: 5
     offsets:
     - [-1, 0, 0]
     - [0, -1, 0]
     - [0, 0, -1]
+    - [0, -1, -1]
+    - [0, 1, -1]
     - [-2, 0, 0]
     - [-3, 0, 0]
     - [-4, 0, 0]
@@ -397,6 +399,16 @@ loss:
     - [0, 0, -4]
     - [0, 0, -5]
     - [0, 0, -8]
+    - [0, -2, -2]
+    - [0, 2, -2]
+    - [0, -3, -3]
+    - [0, 3, -3]
+    - [0, -4, -4]
+    - [0, 4, -4]
+    - [0, -5, -5]
+    - [0, 5, -5]
+    - [0, -8, -8]
+    - [0, 8, -8]
     weight_aff:
       weight: 1.0
       lambda_bce: 1.0
@@ -432,7 +444,7 @@ training:
     sem_gate_threshold: 0.5
     grow_boundaries: false
     grow_max_distance: 0.0
-  max_epochs: 501
+  max_epochs: 301
   accelerator: auto
   devices: auto
   strategy: ddp
