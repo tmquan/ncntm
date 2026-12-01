@@ -489,16 +489,26 @@ class Joint3DDataModule(pl.LightningDataModule):
     # ------------------------------------------------------------------
 
     def _append_axis_perm(
-        self, tf: List[Any], keys: Sequence[str], native_res: Sequence[float],
+        self,
+        tf: List[Any],
+        keys: Sequence[str],
+        native_res: Sequence[float],
+        *,
+        in_plane_only: bool = False,
     ) -> None:
-        """Permute z/y/x after the fine-grid resample (train only).
+        """Permute z/y/x (or y/x only on anisotropic sft) after the fine-grid resample.
 
         The network image is already cubic, so its shape is unchanged.  The
-        recon / label grids follow the same permutation.  That places the finest native axis
-        on a random network axis.
+        recon / label grids follow the same permutation.  On ``ssl`` all 6 axis
+        orders run so the DiT learns section restoration on every axis; on
+        anisotropic ``sft`` (coarse z, square xy) ``in_plane_only=True`` keeps
+        z on axis 0 so in-plane diagonal affinity offsets ``[0, +-d, -d]`` stay
+        in-plane during training just as at validation.
         """
         tf.append(RandTransposeZYXd(
-            keys=list(keys), native_resolution=native_res,
+            keys=list(keys),
+            native_resolution=native_res,
+            in_plane_only=in_plane_only,
         ))
 
     def _group_transform(
@@ -573,7 +583,10 @@ class Joint3DDataModule(pl.LightningDataModule):
             EnsureTyped(keys=out_keys),
         ]
         if augment:
-            self._append_axis_perm(sft_tf, out_keys, native_res)
+            self._append_axis_perm(
+                sft_tf, out_keys, native_res,
+                in_plane_only=(self._fine_axis_factor(native_res) is not None),
+            )
         self._append_recon_on_fine(sft_tf)
         return Compose(sft_tf)
 

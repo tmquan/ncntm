@@ -422,6 +422,25 @@ class VoxelDiT2Wrapper3D(nn.Module):
             clean.float(), size=degraded.shape[-3:], mode="trilinear", align_corners=False,
         ).to(dtype=degraded.dtype)
 
+    @staticmethod
+    def _seam_mse(
+        pred: torch.Tensor, target: torch.Tensor, patch: Tuple[int, int, int],
+    ) -> torch.Tensor:
+        """Mean MSE of 1-voxel finite differences across ``patch`` boundaries."""
+        terms = []
+        for axis, p in zip((-3, -2, -1), patch):
+            if p > 1 and pred.shape[axis] > p:
+                idx_hi = [slice(None)] * pred.ndim
+                idx_lo = [slice(None)] * pred.ndim
+                idx_hi[axis] = slice(p, None, p)
+                idx_lo[axis] = slice(p - 1, -1, p)
+                dp = pred[tuple(idx_hi)] - pred[tuple(idx_lo)]
+                dt = target[tuple(idx_hi)] - target[tuple(idx_lo)]
+                terms.append(F.mse_loss(dp, dt))
+        if not terms:
+            return pred.new_zeros(())
+        return torch.stack(terms).mean()
+
     def rectified_flow_loss(
         self,
         degraded: torch.Tensor,
@@ -429,58 +448,102 @@ class VoxelDiT2Wrapper3D(nn.Module):
         prompts: Any = None,
         native_size: Any = None,
     ) -> torch.Tensor:
-        """Velocity MSE on the straight path from the clean volume (``t = 0``) to the degraded one.
+        """SNR-balanced (``x0``-space) flow loss with native-bin + smooth + seam supervision.
 
-        Both are dataset-range ``[0, 1]`` volumes; a coarser clean target is
-        trilinearly resampled onto the degraded grid. ``t`` is uniform in
-        ``flow_t_range``, one draw per sample.
+        Because ``predict_velocity(x_t, t) = (x_t - x_pred) / max(t, t_eps)``,
+        velocity MSE weights ``t <= t_eps`` by ``1 / t_eps^2 = 400x`` and has a
+        clamping bias for ``t < t_eps``.  Supervising ``x_pred`` directly
+        against ``x0`` shares the exact Bayes-optimal oracle
+        ``E[x0 | x_t, t]`` while keeping gradients O(1) at every ``t``.
 
-        ``native_size`` (``[3]`` or ``[B, 3]``) is the spatial size of the clean
-        target before it was nearest-repeated onto the 4 nm grid.  When it is
-        coarser than the grid, the clean volume is slabs, and a per-voxel
-        velocity toward slabs would teach the DiT blocky output.  The
-        predicted and the target velocity are then both mean-pooled onto the
-        native grid (the windows the nearest repeat filled) before the MSE, the
-        same way the reconstruction L1 scores the head: nothing is asked of
-        the voxels inside one native voxel.
+        When ``native_size`` is coarser than the 4 nm grid, ``clean`` arrives
+        nearest-repeated (slabs).  Pooling ``clean`` back to ``native_size``
+        and trilinearly resampling onto the fine grid builds a slab-free clean
+        endpoint ``x0_smooth`` for the flow path, while the loss enforces:
+        (1) exact native-bin data consistency against the measured voxels,
+        (2) full-grid smooth continuity (closing the intra-slab null space),
+        and (3) 1-voxel continuity across ``16^3`` patch seams.
         """
         with torch.autocast(device_type=degraded.device.type, enabled=False):
             degraded = self._as_volume(degraded)
+            clean = self._as_volume(clean)
             x1, spatial = self._to_model_space(degraded)
-            x0, _ = self._to_model_space(self._match_clean_grid(degraded, clean))
+            fine = spatial
+            c_matched = self._match_clean_grid(degraded, clean).float()
+            nats: Optional[List[Tuple[int, int, int]]] = None
+            if native_size is None:
+                c_smooth = c_matched.to(dtype=degraded.dtype)
+            else:
+                native = torch.as_tensor(native_size)
+                if native.dim() == 1:
+                    native = native.unsqueeze(0).expand(degraded.shape[0], -1)
+                nats = [
+                    tuple(int(v) for v in native[i].tolist())
+                    for i in range(degraded.shape[0])
+                ]
+                parts = []
+                for i, nat in enumerate(nats):
+                    c_i = c_matched[i:i + 1]
+                    if nat != fine:
+                        c_nat = nearest_mean_pool(c_i, nat)
+                        c_i = F.interpolate(
+                            c_nat, size=fine, mode="trilinear", align_corners=False,
+                        )
+                    parts.append(c_i)
+                c_smooth = torch.cat(parts, dim=0).to(dtype=degraded.dtype)
+
+            x0, _ = self._to_model_space(c_smooth)
             x0, x1 = x0.detach().float(), x1.detach().float()
             lo, hi = self._flow_t_range
             t = torch.empty(x0.shape[0], device=x0.device).uniform_(lo, hi)
-            x_t, velocity = interpolate_rectified_flow(x0, x1, t)
-            pred = self._crop(self.predict_velocity(x_t, t, prompts), spatial)
-            velocity = self._crop(velocity, spatial)
-            if native_size is None:
-                return F.mse_loss(pred, velocity)
-            native = torch.as_tensor(native_size)
-            if native.dim() == 1:
-                native = native.unsqueeze(0).expand(pred.shape[0], -1)
-            fine = tuple(int(v) for v in pred.shape[-3:])
+            x_t, _ = interpolate_rectified_flow(x0, x1, t)
+            t_in = self._timesteps(t, x_t.shape[0], x_t.device)
+            cond = self._text_condition(prompts, x_t)
+            x_pred = self._crop(
+                self.dit(x_t.to(self._dit_dtype()), t_in, cond_extra=cond).float(),
+                spatial,
+            )
+            x0_s = self._crop(x0, spatial)
+            patch = self.dit.patch_size
+            if nats is None:
+                return F.mse_loss(x_pred, x0_s) + 0.5 * self._seam_mse(x_pred, x0_s, patch)
+
+            x0_raw, _ = self._to_model_space(c_matched.to(dtype=degraded.dtype))
+            x0_raw = self._crop(x0_raw.detach().float(), spatial)
             losses = []
-            for i in range(pred.shape[0]):
-                nat = tuple(int(v) for v in native[i].tolist())
-                p_i, v_i = pred[i:i + 1], velocity[i:i + 1]
+            for i, nat in enumerate(nats):
+                xp_i, xs_i, xr_i = x_pred[i:i + 1], x0_s[i:i + 1], x0_raw[i:i + 1]
+                seam_i = self._seam_mse(xp_i, xs_i, patch)
                 if nat != fine:
-                    p_i = nearest_mean_pool(p_i, nat)
-                    v_i = nearest_mean_pool(v_i, nat)
-                losses.append(F.mse_loss(p_i, v_i))
+                    pool_i = F.mse_loss(
+                        nearest_mean_pool(xp_i, nat), nearest_mean_pool(xr_i, nat),
+                    )
+                    smooth_i = F.mse_loss(xp_i, xs_i)
+                    losses.append(0.5 * pool_i + 0.5 * smooth_i + 0.5 * seam_i)
+                else:
+                    losses.append(F.mse_loss(xp_i, xr_i) + 0.5 * seam_i)
             return torch.stack(losses).mean()
 
     @torch.no_grad()
     def few_step_reconstruct(
         self, images: torch.Tensor, prompts: Any = None, steps: int = 4,
     ) -> torch.Tensor:
-        """Task head on the volume Euler-integrated from the degraded input toward clean."""
+        """Euler-integrate the DiT velocity from ``t = 1`` to ``t = 0``.
+
+        The trailing ``raw`` channel carries the Euler-integrated DiT volume
+        directly (no second pass through ``skip_stem`` / ``to_pixels`` at
+        ``t = 1``), so ``pred/Euler`` visualizes what the DiT flow trajectory
+        itself reconstructed; the leading segmentation channels come from the
+        task head on ``refined``.
+        """
         with torch.autocast(device_type=images.device.type, enabled=False):
             x1, spatial = self._to_model_space(images)
             refined = euler_integrate(
                 x1.float(), lambda state, t: self.predict_velocity(state, t, prompts), steps,
             )
-            return self._forward_model_space(refined.to(x1.dtype), spatial, prompts)
+            out = self._forward_model_space(refined.to(x1.dtype), spatial, prompts).clone()
+            out[:, -1:] = self._crop(refined, spatial).to(out.dtype)
+            return out
 
     # ------------------------------------------------------------------
     # Freeze / unfreeze

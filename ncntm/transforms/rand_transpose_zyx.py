@@ -84,6 +84,7 @@ class RandTransposeZYXd(MapTransform, Randomizable):
         keys: KeysCollection,
         native_resolution: Sequence[float],
         allow_missing_keys: bool = False,
+        in_plane_only: bool = False,
     ) -> None:
         super().__init__(keys, allow_missing_keys=allow_missing_keys)
         if len(native_resolution) < 3:
@@ -92,10 +93,12 @@ class RandTransposeZYXd(MapTransform, Randomizable):
                 f"got {list(native_resolution)!r}."
             )
         self.native_resolution = tuple(float(r) for r in native_resolution[:3])
+        self.in_plane_only = bool(in_plane_only)
         self._perm: Tuple[int, int, int] = (0, 1, 2)
 
     def randomize(self, data=None) -> None:
-        self._perm = _ZYX_PERMS[int(self.R.randint(0, len(_ZYX_PERMS)))]
+        n = 2 if self.in_plane_only else len(_ZYX_PERMS)
+        self._perm = _ZYX_PERMS[int(self.R.randint(0, n))]
 
     def __call__(self, data: Dict) -> Dict:
         d = dict(data)
@@ -104,7 +107,8 @@ class RandTransposeZYXd(MapTransform, Randomizable):
             self.randomize()
             perm = self._perm
         else:
-            perm = _ZYX_PERMS[int(forced)]
+            n = 2 if self.in_plane_only else len(_ZYX_PERMS)
+            perm = _ZYX_PERMS[int(forced) % n]
         if perm != (0, 1, 2):
             for key in self.key_iterator(d):
                 d[key] = _permute_spatial(d[key], perm)

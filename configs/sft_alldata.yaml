@@ -6,15 +6,18 @@
 # and the SNEMI volumes are unchanged.  ``balance: dataset`` gives each
 # dataset name an equal share of its branch.
 #
-#   sft  SNEMI3D AC4 and the Kasthuri cylinder (gapped, 30x6x6), CREMI
-#        A and B (filled, 40x4x4) and 10 MICrONS crops (filled, 40x8x8).
+#   sft  SNEMI3D AC4 (filled, 30x6x6), the Kasthuri cylinder (gapped), CREMI
+#        A and B (filled, 40x4x4) and 7 MICrONS crops (filled, 40x8x8).
 #        find_boundaries erodes the sem target on filled volumes only.
+#        Four MICrONS crops are omitted: x90000, x125000, x140000 (train) and
+#        x105000 (val) are not surely filled (17-21 % of windows have dark raw
+#        at label 0).
 #   ssl  the two raw Kasthuri volumes, plus the CREMI A+ and B+ padded
 #        images (no public labels).
 #
-# Held out: SNEMI3D AC3 (labeled, both contrasts); CREMI C (labeled) with
-# C+ padded as its image-only test; two MICrONS crops (x105000, x70000)
-# as the labeled MICrONS test.
+# Held out: SNEMI3D AC3 (labeled, both contrasts, filled); CREMI C (labeled,
+# filled) with C+ padded as its image-only test; one MICrONS crop (x70000,
+# filled) as the labeled MICrONS test.
 #
 # Start from the pretrain weights (weights-only warm start; the head is
 # unchanged, so every key loads):
@@ -65,8 +68,8 @@ data:
   # distinct instances that the affinity loss sees push (separate) pairs.
   sft_min_foreground: 0.8
   sft_min_instances: 5
-  # Erodes the sem target on filled volumes (CREMI, MICrONS).  Gapped
-  # volumes (SNEMI, Kasthuri) already have membrane gaps and skip it.
+  # Erodes the sem target on filled volumes (SNEMI AC4, CREMI, MICrONS).
+  # Gapped volumes (the Kasthuri cylinder) already have zero gaps and skip it.
   find_boundaries: 1.0
   balance: dataset
   within_dataset: tissue
@@ -100,17 +103,18 @@ data:
       batch_size: 4
       sample_weight: 1.0
       volumes:
-      # SNEMI3D AC4 (labeled train).  EM is the uncorrected-contrast image.
+      # SNEMI3D AC4 (labeled train).  EM is the uncorrected-contrast image;
+      # AC4_labels_filled has dark membranes inside instance ids (filled).
       - vol: AC4_em_inputs
-        seg: AC4_labels
+        seg: AC4_labels_filled
         root: ${snemi3d_root}
         dataset: SNEMI3D
         native_resolution: [30, 6, 6]
         imaging: ssSEM
-        label_convention: gapped
-      # Kasthuri cylinder (cc image + neurons segmentation).
+        label_convention: filled
+      # Kasthuri cylinder (cc image + neurons segmentation, gapped).
       - vol: neurons_cc_5000x2900x300_x3000_y7200_z950_volume
-        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation
+        seg: neurons_5000x2900x300_x3000_y7200_z950_segmentation_gapped
         root: ${snemi3d_root}
         dataset: kasthuri_cylinder
         native_resolution: [30, 6, 6]
@@ -121,14 +125,14 @@ data:
       # is filled and FindBoundariesd supplies the membrane gaps.  C is the
       # labeled test (val_volumes).
       - vol: cremi3d_sample_A_volume
-        seg: cremi3d_sample_A_segmentation
+        seg: cremi3d_sample_A_segmentation_filled
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
         imaging: ssTEM
         label_convention: filled
       - vol: cremi3d_sample_B_volume
-        seg: cremi3d_sample_B_segmentation
+        seg: cremi3d_sample_B_segmentation_filled
         root: ${cremi3d_root}
         dataset: CREMI3D
         native_resolution: [40, 4, 4]
@@ -136,72 +140,52 @@ data:
         label_convention: filled
 
       # MICrONS minnie65 (ssTEM, 40x8x8 nm), v1300 auto-seg, filled.
-      # x105000 and x70000 are the labeled test (val_volumes).
+      # x70000 is the labeled test (val_volumes). x90000, x125000 and
+      # x140000 are omitted: not surely filled.
       - vol: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_volume
-        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x50000_y60000_z16000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x45000_y75000_z16500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_volume
-        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x60000_y50000_z17500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_volume
-        seg: minnie65_mip0_4096x4096x800_x90000_y85000_z18500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x80000_y70000_z16500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_volume
-        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x95000_y50000_z18500_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_volume
-        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_volume
-        seg: minnie65_mip0_4096x4096x800_x125000_y70000_z16500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x110000_y60000_z18000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
         imaging: ssTEM
         label_convention: filled
       - vol: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_volume
-        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation
-        root: ${microns_root}
-        dataset: MICRONS
-        native_resolution: [40, 8, 8]
-        imaging: ssTEM
-        label_convention: filled
-      - vol: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_volume
-        seg: minnie65_mip0_4096x4096x800_x140000_y80000_z17500_v1300_segmentation
+        seg: minnie65_mip0_4096x4096x800_x130000_y50000_z17000_v1300_segmentation_filled
         root: ${microns_root}
         dataset: MICRONS
         native_resolution: [40, 8, 8]
@@ -244,37 +228,29 @@ data:
   val_balance: dataset
   val_num_samples: 100
   val_volumes:
-  # SNEMI3D test: AC3 (contrast-corrected and uncorrected EM share AC3_labels).
+  # SNEMI3D test: AC3 (contrast-corrected and uncorrected EM share AC3_labels_filled).
   - vol: AC3_cc_inputs
-    seg: AC3_labels
+    seg: AC3_labels_filled
     root: ${snemi3d_root}
     dataset: AC3_cc
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: gapped
+    label_convention: filled
   # Uncorrected-contrast copies of the same tissue: tracks robustness to the
   # per-slice brightness swings the cc training data does not have.
   - vol: AC3_em_inputs
-    seg: AC3_labels
+    seg: AC3_labels_filled
     root: ${snemi3d_root}
     dataset: AC3_em
     task: sft
     native_resolution: [30, 6, 6]
     imaging: ssSEM
-    label_convention: gapped
-
-  # MICrONS labeled test (2 of 12 crops).
-  - vol: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_volume
-    seg: minnie65_mip0_4096x4096x800_x105000_y80000_z16500_v1300_segmentation
-    root: ${microns_root}
-    dataset: MICRONS
-    task: sft
-    native_resolution: [40, 8, 8]
-    imaging: ssTEM
     label_convention: filled
+
+  # MICrONS labeled test. x105000 is omitted: not surely filled.
   - vol: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_volume
-    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation
+    seg: minnie65_mip0_4096x4096x800_x70000_y90000_z17000_v1300_segmentation_filled
     root: ${microns_root}
     dataset: MICRONS
     task: sft
@@ -283,7 +259,7 @@ data:
     label_convention: filled
   # CREMI C labeled test (sft instance metrics).
   - vol: cremi3d_sample_C_volume
-    seg: cremi3d_sample_C_segmentation
+    seg: cremi3d_sample_C_segmentation_filled
     root: ${cremi3d_root}
     dataset: CREMI3D_C
     task: sft
@@ -313,7 +289,7 @@ model:
   text_encoder: google-t5/t5-small
   text_cache_dir: ${oc.env:HOME}/.cache/ncntm/t5
   pixel_channels: 16           # unpatchified DiT features fed to the head
-  dropout: 0.5
+  dropout: 0.2
   # Inflate the released 2-D nvidia/PixelDiT2-ImageNet H/16 (256 px) weights
   # to 3-D; false trains the same geometry from random init.
   pretrained: true
@@ -335,16 +311,15 @@ optimizer:
   weight_decay: 0.0001
   betas: [0.9, 0.99]
   master_dtype: fp32
-  # Epoch 0 is the warm-up (1 % of ``lr``).  Epochs 1-101 run at ``lr``:
-  # 100 hold epochs plus the first cosine epoch, which is still at ``lr``.
-  # Epochs 102-500 decay along the cosine and end just above ``eta_min``.
+  # Epochs 0-4 ramp linearly from 1 % to full LR; epochs 5-25 hold; epochs
+  # 26-200 decay along the cosine to eta_min (matched to training.max_epochs).
   scheduler:
     type: cosine_warmup
-    T_max: 501
-    eta_min: 2.0e-5
-    warmup_epochs: 1
-    hold_epochs: 100
-  dit_backbone_lr: 2.0e-4
+    T_max: 201
+    eta_min: 5.0e-6
+    warmup_epochs: 5
+    hold_epochs: 20
+  dit_backbone_lr: 1.0e-4
 
 # Joint3DReconSegLoss.  Same weights as cpt_snemi3d.yaml except the affinity:
 # weight_seg is 1, so the 30-offset affinity and the foreground head run on
@@ -452,7 +427,8 @@ training:
     sem_gate_threshold: 0.5
     grow_boundaries: false
     grow_max_distance: 0.0
-  max_epochs: 301
+  # 201 epochs, matched to optimizer.scheduler.T_max.
+  max_epochs: 201
   accelerator: auto
   devices: auto
   strategy: ddp
