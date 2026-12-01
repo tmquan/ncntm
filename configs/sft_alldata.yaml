@@ -288,7 +288,22 @@ model:
   # runs once per prompt string, not per step or per restart.
   text_encoder: google-t5/t5-small
   text_cache_dir: ${oc.env:HOME}/.cache/ncntm/t5
-  pixel_channels: 16           # unpatchified DiT features fed to the head
+  pixel_channels: 16           # DiT features fed to the head, per voxel
+  # Tile-lattice fixes (see ncntm.utils.seam).  The legacy ``patch_linear``
+  # decoder writes each 16^3 token as a sum of fixed 16^3 basis volumes, so the
+  # affinity head carried a period-16 lattice (ablating that path removed it,
+  # seam ratio 2.07 -> 1.02).  ``trilinear`` projects the tokens and upsamples
+  # them (no per-position basis).  The dilated 16-channel stem lets the
+  # translation-equivariant path localise boundaries on its own (receptive
+  # field +-15 voxels); on frozen epoch-9 features with the real loss this head
+  # reached held-out loss 0.215 against 0.310 for the legacy one.
+  pixel_decoder: trilinear
+  highres_skip_channels: 16
+  highres_skip_dilations: [1, 2, 4, 8]
+  # Patch-seam term of the flow loss.  On the real DiT, 300 steps gave
+  # x_pred seam ratio 6.4 / 2.7 / 1.5 / 1.3 for weight 0 / 0.5 / 4 / 16, at a
+  # pooled-MSE cost of 0.0094 / 0.0097 / 0.0122 / 0.0151.
+  flow_seam_weight: 4.0
   dropout: 0.2
   # Inflate the released 2-D nvidia/PixelDiT2-ImageNet H/16 (256 px) weights
   # to 3-D; false trains the same geometry from random init.
@@ -302,7 +317,10 @@ model:
   grounding_encoder: dinov3_vits16
   grounding_axes: [z, y, x]
   grounding_slice_stride: 4
-  gradient_checkpointing: false
+  # Batch 4 per GPU OOMs at 256^3 without recompute (the head's wide full-res
+  # stem pushes past 248 GiB).  Measured peak with dit + head recompute:
+  # 183.9 GiB at batch 4 (same effective batch, ~1.3x step time).
+  gradient_checkpointing: [dit, head]
   # The task forward reads the DiT at the degraded endpoint of the flow.
   feature_timestep: 1.0
 
@@ -340,11 +358,18 @@ loss:
   type: joint3d
   recon_loss: l1
   weight_rec: 1.0
-  weight_dif: 0.1
+  weight_dif: .01
   diffusion_steps: 35
   weight_seg: 1.0
   weight_ssl: 5.0
   weight_sft: 5.0
+  # Target-free penalty on the fine-grid aff + sem logits: how much rougher
+  # 16-voxel tile seams are than the interior (relu of the difference, so real
+  # boundaries are not penalised).  Watch train/val ``pred/aff/seam_ratio``:
+  # ~1 is clean.
+  seam:
+    weight: 5.0
+    patch: 16
   # Residual next-scale reconstruction, coarse to fine; a scale is scored
   # only when the crop was measured at least that finely.
   var:

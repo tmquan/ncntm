@@ -37,9 +37,8 @@ under ``{stage}/{mode}/{ssl,sft}/{SNEMI3D,MICRONS}/...``:
       {stage}/automatic/sft/true/sem/{xy,xz,yz}     sem target (eroded sem_label > 0)
       {stage}/automatic/sft/pred/sem/{xy,xz,yz}     foreground probability (1 = white)
       {stage}/automatic/sft/pred/label/{xy,xz,yz}   Mutex-Watershed instances
-      {stage}/automatic/sft/pred/aff/{offset}  12 curated affinity channels
-                                              (3 pull + 9 push: -2, -4, -8 along
-                                              z, y, x), xy slice only
+      {stage}/automatic/sft/pred/aff/{offset}  all affinity channels (every
+                                              offset, pull first), xy slice only
 
 The ``ssl`` branch is label-free, so it shows only the reconstruction panels.
 Both branches also log the ``volume`` and ``prompt`` text cards.
@@ -63,6 +62,7 @@ from ncntm.callbacks.tensorboard.viz import (
     texture_fracs,
 )
 from ncntm.losses import AFFINITY_OFFSETS, N_PULL, offset_names
+from ncntm.utils.seam import seam_ratio
 
 
 def _gray3(panel_2d: torch.Tensor) -> torch.Tensor:
@@ -84,28 +84,13 @@ def _prob3(panel_2d: torch.Tensor) -> torch.Tensor:
     return repeat(panel_2d.float().clamp(0.0, 1.0), "b 1 h w -> b 3 h w")
 
 
-_CURATED_PUSH_DISTANCES = (2, 4, 8)
-
-
 def _curated_aff_indices(offsets, n_pull: int) -> list:
-    """Curated affinity channels in display order.
+    """Affinity channels in display order: every offset, in offset order.
 
-    All pull offsets first, then the single-axis push offsets grouped by
-    distance (2, 4, 8), with the axes ordered z, y, x inside each distance.
-    Each row of the 3-column TensorBoard grid is therefore one distance:
-    ``z-2 y-2 x-2`` / ``z-4 y-4 x-4`` / ``z-8 y-8 x-8``.
+    The offset list already puts the ``n_pull`` pull offsets first, followed
+    by the push offsets, so all channels are shown as-is.
     """
-    keep = list(range(min(n_pull, len(offsets))))
-    for dist in _CURATED_PUSH_DISTANCES:
-        for axis in range(3):
-            for i, off in enumerate(offsets):
-                if i < n_pull:
-                    continue
-                vec = [int(v) for v in off]
-                nz = [a for a, v in enumerate(vec) if v != 0]
-                if nz == [axis] and abs(vec[axis]) == dist:
-                    keep.append(i)
-    return keep
+    return list(range(len(offsets)))
 
 
 def _curated_aff_names(offsets, n_pull: int) -> list:
@@ -495,6 +480,16 @@ class Joint3DImageLogger(ImageLogger):
         # Pool the fine head to the native label grid (matches the loss).
         pooled = crit._pool_to(head[:n], labels.shape[-3:])
 
+        # Tile-lattice monitor on the FINE grid (pooling to the label grid blurs
+        # a period-16 pattern): mean squared one-voxel difference across 16-voxel
+        # seams / inside tiles.  ~1 is clean; the lattice run measured 2 or more.
+        seam_patch = getattr(crit, "seam_patch", (16, 16, 16))
+        for name, sl in (("aff", crit.aff_slice), ("sem", crit.sem_slice)):
+            tb.add_scalar(
+                ctx.tag(f"pred/{name}/seam_ratio"),
+                seam_ratio(head[:n, sl], seam_patch), epoch,
+            )
+
         # True instance labels.  (nearest upsample -> no label-colour blending.)
         ortho = fine_size is not None
         if ortho:
@@ -544,7 +539,7 @@ class Joint3DImageLogger(ImageLogger):
                 sem_panel = _resize_2d(sem_panel, target_hw)
             tb.add_images(ctx.tag("pred/sem"), sem_panel, global_step=epoch)
 
-        # Affinity channels (curated subset) + Mutex-Watershed instances.
+        # Affinity channels (all offsets) + Mutex-Watershed instances.
         agg = getattr(pl_module, "agglomerator", None)
         offsets = getattr(agg, "offsets", AFFINITY_OFFSETS) if agg else AFFINITY_OFFSETS
         n_pull = getattr(agg, "n_pull", N_PULL) if agg else N_PULL
@@ -559,8 +554,7 @@ class Joint3DImageLogger(ImageLogger):
         else:
             aff_frac = frac_z
         mask_2d = torch.ones_like(_to_2d(aff[:, :1], aff_frac))
-        # Pull offsets plus the single-axis push offsets at distances 2, 4, 8:
-        # 12 panels, a multiple of 3 for the TensorBoard grid.
+        # Every affinity offset (pull first, then push): one panel per channel.
         _add_aff_panels(
             tb, ctx, aff, _curated_aff_indices(offsets, n_pull),
             names=names, mask_2d=mask_2d, epoch=epoch, tag_prefix="pred/aff",

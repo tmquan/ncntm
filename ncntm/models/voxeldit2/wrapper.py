@@ -90,6 +90,20 @@ class VoxelDiT2Wrapper3D(nn.Module):
         pixel_channels: Channels of the unpatchified feature volume.
         highres_skip / highres_skip_channels: Full-resolution conv stem on
             the input, concatenated before the task head.
+        highres_skip_dilations: One 3x3x3 conv per entry, with that dilation.
+            ``(1, 1)`` is the legacy two-conv stem (same state-dict keys);
+            ``(1, 2, 4, 8)`` gives the stem a +-15 voxel receptive field, so the
+            translation-equivariant path can localise boundaries by itself.
+        pixel_decoder: How the 16^3 token features become a voxel volume.
+            ``"patch_linear"`` (legacy) maps each token through one shared
+            linear layer to its 16^3 voxels: the output is a sum of fixed
+            16^3 basis volumes, so it carries a period-16 lattice.
+            ``"trilinear"`` projects the tokens to ``pixel_channels`` and
+            trilinearly upsamples them (a partition of unity: constant
+            features give a constant volume), so it has no learned
+            position-in-patch pattern.  The two layouts do not share
+            ``to_pixels`` weights.
+        flow_seam_weight: Weight of the patch-seam term in the flow loss.
         feature_timestep: Flow time of the task forward.
         flow_t_range: Uniform range of the training flow time.
         flow_t_eps: Lower clamp of ``t`` in the velocity denominator.
@@ -128,6 +142,9 @@ class VoxelDiT2Wrapper3D(nn.Module):
         pixel_channels: int = 16,
         highres_skip: bool = True,
         highres_skip_channels: int = 8,
+        highres_skip_dilations: Sequence[int] = (1, 1),
+        pixel_decoder: str = "patch_linear",
+        flow_seam_weight: float = 0.5,
         feature_timestep: float = 1.0,
         flow_t_range: Tuple[float, float] = (0.02, 0.98),
         flow_t_eps: float = 0.05,
@@ -222,17 +239,28 @@ class VoxelDiT2Wrapper3D(nn.Module):
             num_feature_layers=len(layers),
             out_dim=self.feature_size,
         )
-        self.to_pixels = PointwiseLinear(self.feature_size, math.prod(patch) * self.pixel_channels)
+        decoder = str(pixel_decoder).lower()
+        if decoder not in ("patch_linear", "trilinear"):
+            raise ValueError(
+                f"pixel_decoder must be 'patch_linear' or 'trilinear', got {pixel_decoder!r}."
+            )
+        self.pixel_decoder = decoder
+        self._flow_seam_weight = float(flow_seam_weight)
+        if decoder == "patch_linear":
+            self.to_pixels = PointwiseLinear(self.feature_size, math.prod(patch) * self.pixel_channels)
+        else:
+            self.to_pixels = PointwiseLinear(self.feature_size, self.pixel_channels)
         if highres_skip:
             c = int(highres_skip_channels)
-            self.skip_stem: Optional[nn.Module] = nn.Sequential(
-                nn.Conv3d(self.in_channels, c, kernel_size=3, padding=1),
-                group_norm(c),
-                nn.GELU(),
-                nn.Conv3d(c, c, kernel_size=3, padding=1),
-                group_norm(c),
-                nn.GELU(),
-            )
+            dilations = [int(d) for d in highres_skip_dilations]
+            if not dilations or min(dilations) < 1:
+                raise ValueError(f"highres_skip_dilations must be positive ints, got {highres_skip_dilations}.")
+            stem: List[nn.Module] = []
+            c_in = self.in_channels
+            for d in dilations:
+                stem += [nn.Conv3d(c_in, c, kernel_size=3, padding=d, dilation=d), group_norm(c), nn.GELU()]
+                c_in = c
+            self.skip_stem: Optional[nn.Module] = nn.Sequential(*stem)
             skip_ch = c
         else:
             self.skip_stem = None
@@ -346,11 +374,17 @@ class VoxelDiT2Wrapper3D(nn.Module):
         head_dtype = next(self.head.parameters()).dtype
         fused = self.feature_projector([f.to(head_dtype) for f in feats], *grid)
         pz, py, px = self.dit.patch_size
-        pix = rearrange(
-            self.to_pixels(fused),
-            "b (kz ky kx c) gz gy gx -> b c (gz kz) (gy ky) (gx kx)",
-            kz=pz, ky=py, kx=px,
-        )
+        coarse = self.to_pixels(fused)
+        if self.pixel_decoder == "trilinear":
+            pix = F.interpolate(
+                coarse, scale_factor=(pz, py, px), mode="trilinear", align_corners=False,
+            )
+        else:
+            pix = rearrange(
+                coarse,
+                "b (kz ky kx c) gz gy gx -> b c (gz kz) (gy ky) (gx kx)",
+                kz=pz, ky=py, kx=px,
+            )
         parts = [pix, x_pred.to(head_dtype)]
         if self.skip_stem is not None:
             parts.append(self.skip_stem(x_model.to(head_dtype)))
@@ -506,7 +540,9 @@ class VoxelDiT2Wrapper3D(nn.Module):
             x0_s = self._crop(x0, spatial)
             patch = self.dit.patch_size
             if nats is None:
-                return F.mse_loss(x_pred, x0_s) + 0.5 * self._seam_mse(x_pred, x0_s, patch)
+                return F.mse_loss(x_pred, x0_s) + self._flow_seam_weight * self._seam_mse(
+                    x_pred, x0_s, patch,
+                )
 
             x0_raw, _ = self._to_model_space(c_matched.to(dtype=degraded.dtype))
             x0_raw = self._crop(x0_raw.detach().float(), spatial)
@@ -519,9 +555,11 @@ class VoxelDiT2Wrapper3D(nn.Module):
                         nearest_mean_pool(xp_i, nat), nearest_mean_pool(xr_i, nat),
                     )
                     smooth_i = F.mse_loss(xp_i, xs_i)
-                    losses.append(0.5 * pool_i + 0.5 * smooth_i + 0.5 * seam_i)
+                    losses.append(
+                        0.5 * pool_i + 0.5 * smooth_i + self._flow_seam_weight * seam_i
+                    )
                 else:
-                    losses.append(F.mse_loss(xp_i, xr_i) + 0.5 * seam_i)
+                    losses.append(F.mse_loss(xp_i, xr_i) + self._flow_seam_weight * seam_i)
             return torch.stack(losses).mean()
 
     @torch.no_grad()

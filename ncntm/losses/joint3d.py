@@ -65,6 +65,7 @@ from ncntm.losses.affinity import AffinityFGLoss
 from ncntm.losses._common import regression_loss_fn
 from ncntm.losses.var import residual_components, scale_factors, scale_supported
 from ncntm.utils.nearest import nearest_mean_pool, nearest_source
+from ncntm.utils.seam import seam_excess
 
 # Canonical branch names.  A batch carries exactly one of these in
 # ``targets["task"]`` (the datamodule's sampler yields task-homogeneous
@@ -195,8 +196,17 @@ class Joint3DReconSegLoss(nn.Module):
         var: Optional[Mapping[str, Any]] = None,
         recon_image_key: str = "recon_image",
         task_key: str = "task",
+        seam: Optional[Mapping[str, Any]] = None,
     ) -> None:
         super().__init__()
+        # Target-free tile-seam penalty on the fine-grid aff + sem logits
+        # (see ``ncntm.utils.seam``).  ``weight: 0`` (default) disables it.
+        seam_cfg = dict(seam or {})
+        self.seam_weight = float(seam_cfg.pop("weight", 0.0))
+        _sp = seam_cfg.pop("patch", 16)
+        self.seam_patch = (int(_sp),) * 3 if isinstance(_sp, (int, float)) else tuple(int(v) for v in _sp)
+        if seam_cfg:
+            raise ValueError(f"Unknown loss.seam keys: {sorted(seam_cfg)}.")
 
         if isinstance(seg, AffinityFGLoss):
             self.seg = seg
@@ -271,6 +281,8 @@ class Joint3DReconSegLoss(nn.Module):
             keys.append("loss/aff")
         if self.weight_seg > 0 and self.seg.weight_sem > 0:
             keys.append("loss/sem")
+        if self.weight_seg > 0 and self.seam_weight > 0:
+            keys.append("loss/seam")
         return keys
 
     def _resolve_task(self, task: Any) -> str:
@@ -560,6 +572,13 @@ class Joint3DReconSegLoss(nn.Module):
                 for k, v in seg.items():
                     out[k] = v
                     total = total + self.weight_seg * v
+                if self.seam_weight > 0:
+                    # Fine-grid aff + sem logits: the lattice lives at the 4 nm
+                    # grid, before the label-grid pooling hides it.
+                    s0, s1 = self.aff_slice.start, self.sem_slice.stop
+                    l_seam = seam_excess(head[:, s0:s1], self.seam_patch)
+                    out["loss/seam"] = l_seam
+                    total = total + self.seam_weight * l_seam
             # Data-consistency on the ``raw`` head (the unified head always
             # carries it).  Pool the predicted small-voxel ``raw`` to
             # ``recon_image`` (clean native EM on the coarser of native and
