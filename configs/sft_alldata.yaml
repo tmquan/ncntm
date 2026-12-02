@@ -320,7 +320,7 @@ model:
   # Batch 4 per GPU OOMs at 256^3 without recompute (the head's wide full-res
   # stem pushes past 248 GiB).  Measured peak with dit + head recompute:
   # 183.9 GiB at batch 4 (same effective batch, ~1.3x step time).
-  gradient_checkpointing: [dit, head]
+  gradient_checkpointing: false
   # The task forward reads the DiT at the degraded endpoint of the flow.
   feature_timestep: 1.0
 

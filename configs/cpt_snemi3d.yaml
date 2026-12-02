@@ -158,8 +158,9 @@ optimizer:
     hold_epochs: 100
   dit_backbone_lr: 2.0e-4
 
-# Joint3DReconSegLoss, reconstruction only.  The seg block only fixes the
-# 32-channel head layout; weight_seg is 0 and no sft batch is drawn.
+# Joint3DReconSegLoss, reconstruction only.  The seg block (the same 30 offsets
+# as sft_alldata.yaml, in the same order) fixes the 32-channel head layout so an
+# sft run can load this checkpoint; weight_seg is 0 and no sft batch is drawn.
 loss:
   type: joint3d
   recon_loss: l1
@@ -175,62 +176,68 @@ loss:
     enabled: true
     fine_nm: 4
     scales_nm: [32, 16, 8, 4]
-  # seg:
-  #   ignore_index: -100
-  #   background: -1
-  #   n_pull: 5
-  #   offsets:
-  #   - [-1, 0, 0]
-  #   - [0, -1, 0]
-  #   - [0, 0, -1]
-  #   - [0, -1, -1]
-  #   - [0, 1, -1]
-  #   - [-2, 0, 0]
-  #   - [-3, 0, 0]
-  #   - [-4, 0, 0]
-  #   - [-5, 0, 0]
-  #   - [-8, 0, 0]
-  #   - [0, -2, 0]
-  #   - [0, 0, -2]
-  #   - [0, -4, 0]
-  #   - [0, 0, -4]
-  #   - [0, -8, 0]
-  #   - [0, 0, -8]
-  #   - [0, -16, 0]
-  #   - [0, 0, -16]
-  #   - [0, -32, 0]
-  #   - [0, 0, -32]
-  #   - [0, -2, -2]
-  #   - [0, 2, -2]
-  #   - [0, -4, -4]
-  #   - [0, 4, -4]
-  #   - [0, -8, -8]
-  #   - [0, 8, -8]
-  #   - [0, -16, -16]
-  #   - [0, 16, -16]
-  #   - [0, -32, -32]
-  #   - [0, 32, -32]
-  #   weight_aff:
-  #     weight: 1.0
-  #     lambda_bce: 1.0
-  #     lambda_dice: 1.0
-  #     lambda_focal: 1.0
-  #     gamma: 3.0
-  #     pull_weight: 1.0
-  #     push_weight: 3.0
-  #     mask_to_foreground: true
-  #     class_balance: auto
-  #     class_balance_clip: 10.0
-  #     dice_two_sided: true
-  #   weight_sem:
-  #     weight: 1.0
-  #     lambda_bce: 1.0
-  #     lambda_dice: 1.0
-  #     lambda_focal: 1.0
-  #     gamma: 3.0
-  #     class_balance: auto
-  #     class_balance_clip: 10.0
-  #     dice_two_sided: true
+  # Isotropic affinity (Mutex Watershed): the same strides 1, 2, 3, 4, 5 and 8
+  # along z, y and x, so the offset set is unchanged under the z/y/x
+  # permutation.  The first n_pull offsets are the nearest-neighbour "pull"
+  # (merge) edges, one per axis; the other 15 are "push" (separate) edges.
+  # The head is pooled to the label grid before the loss, so strides are
+  # counted in native label voxels.
+  seg:
+    ignore_index: -100
+    background: -1
+    n_pull: 5
+    offsets:
+    - [-1, 0, 0]
+    - [0, -1, 0]
+    - [0, 0, -1]
+    - [0, -1, -1]
+    - [0, 1, -1]
+    - [-2, 0, 0]
+    - [-3, 0, 0]
+    - [-4, 0, 0]
+    - [-5, 0, 0]
+    - [-8, 0, 0]
+    - [0, -2, 0]
+    - [0, -3, 0]
+    - [0, -4, 0]
+    - [0, -5, 0]
+    - [0, -8, 0]
+    - [0, 0, -2]
+    - [0, 0, -3]
+    - [0, 0, -4]
+    - [0, 0, -5]
+    - [0, 0, -8]
+    - [0, -2, -2]
+    - [0, 2, -2]
+    - [0, -3, -3]
+    - [0, 3, -3]
+    - [0, -4, -4]
+    - [0, 4, -4]
+    - [0, -5, -5]
+    - [0, 5, -5]
+    - [0, -8, -8]
+    - [0, 8, -8]
+    weight_aff:
+      weight: 1.0
+      lambda_bce: 1.0
+      lambda_dice: 1.0
+      lambda_focal: 1.0
+      gamma: 3.0
+      pull_weight: 1.0
+      push_weight: 3.0
+      mask_to_foreground: true
+      class_balance: auto
+      class_balance_clip: 10.0
+      dice_two_sided: true
+    weight_sem:
+      weight: 1.0
+      lambda_bce: 1.0
+      lambda_dice: 1.0
+      lambda_focal: 1.0
+      gamma: 3.0
+      class_balance: auto
+      class_balance_clip: 10.0
+      dice_two_sided: true
 
 training:
   # Constructed by the module but never run (ssl batches carry no labels).
@@ -244,7 +251,7 @@ training:
     sem_gate_threshold: 0.5
     grow_boundaries: false
     grow_max_distance: 0.0
-  max_epochs: 501
+  max_epochs: 201
   accelerator: auto
   devices: auto
   strategy: ddp
